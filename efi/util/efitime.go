@@ -40,7 +40,7 @@ type EFITImeCapabilitie struct {
 }
 
 func NewEFITime() *EFITime {
-	t := time.Now()
+	t := time.Now().UTC()
 	return &EFITime{
 		Year:   uint16(t.Year()),
 		Month:  uint8(t.Month()),
