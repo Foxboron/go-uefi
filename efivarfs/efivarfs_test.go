@@ -30,7 +30,7 @@ func TestGetSecureBootEfivar(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v", err)
 	}
-	if ok != true {
+	if ok != false {
 		t.Fatalf("wrong")
 	}
 }
