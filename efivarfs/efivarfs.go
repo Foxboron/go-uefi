@@ -5,7 +5,9 @@ import (
 	"crypto"
 	"crypto/x509"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"os"
 
 	"github.com/foxboron/go-uefi/efi/device"
 	"github.com/foxboron/go-uefi/efi/signature"
@@ -18,6 +20,42 @@ import (
 
 type Efivarfs struct {
 	EFIVars
+}
+
+// SecureBootMode is one of the modes in the UEFI specification, section 32.3.
+type SecureBootMode int
+
+const (
+	// SecureBootUnknown is an unsupported combination of mode variables.
+	SecureBootUnknown SecureBootMode = iota
+	// SecureBootSetup has no Platform Key enrolled: the Secure Boot keys can
+	// be changed without authentication.
+	SecureBootSetup
+	// SecureBootAudit has no Platform Key enrolled: images are verified and
+	// the results logged, but failures don't prevent them from running.
+	SecureBootAudit
+	// SecureBootUser has a Platform Key enrolled: key changes must be signed,
+	// but the boot loader can still switch to audit or deployed mode.
+	SecureBootUser
+	// SecureBootDeployed is user mode locked down: the mode variables are
+	// read-only, and leaving it requires deleting the Platform Key or a
+	// platform-specific method.
+	SecureBootDeployed
+)
+
+// String returns a string representing the secure boot mode the system is in.
+func (m SecureBootMode) String() string {
+	switch m {
+	case SecureBootSetup:
+		return "setup"
+	case SecureBootAudit:
+		return "audit"
+	case SecureBootUser:
+		return "user"
+	case SecureBootDeployed:
+		return "deployed"
+	}
+	return "unknown"
 }
 
 func Open(e EFIVars) *Efivarfs {
@@ -40,12 +78,63 @@ func (e *Efivarfs) GetSetupMode() (bool, error) {
 	return (bool)(rsb), nil
 }
 
+func (e *Efivarfs) GetDeployedMode() (bool, error) {
+	var rsb efibool
+	if err := e.GetVar(efivar.DeployedMode, &rsb); err != nil {
+		return false, err
+	}
+	return (bool)(rsb), nil
+}
+
+func (e *Efivarfs) GetAuditMode() (bool, error) {
+	var rsb efibool
+	if err := e.GetVar(efivar.AuditMode, &rsb); err != nil {
+		return false, err
+	}
+	return (bool)(rsb), nil
+}
+
 func (e *Efivarfs) GetSecureBoot() (bool, error) {
 	var rsb efibool
 	if err := e.GetVar(efivar.SecureBoot, &rsb); err != nil {
 		return false, err
 	}
 	return (bool)(rsb), nil
+}
+
+// GetSecureBootMode returns the secure boot mode the system is in.
+// SecureBootUnknown is returned without an error when a combination is not
+// in the spec.
+func (e *Efivarfs) GetSecureBootMode() (SecureBootMode, error) {
+	setupMode, err := e.GetSetupMode()
+	if err != nil {
+		return SecureBootUnknown, err
+	}
+
+	auditMode, err := e.GetAuditMode()
+	// audit mode is not available on firmware from before UEFI 2.5
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return SecureBootUnknown, err
+	}
+
+	deployedMode, err := e.GetDeployedMode()
+	// deployed mode is not available on firmware from before UEFI 2.5
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return SecureBootUnknown, err
+	}
+
+	switch {
+	case setupMode && !auditMode && !deployedMode:
+		return SecureBootSetup, nil
+	case setupMode && auditMode && !deployedMode:
+		return SecureBootAudit, nil
+	case !setupMode && !auditMode && !deployedMode:
+		return SecureBootUser, nil
+	case !setupMode && !auditMode && deployedMode:
+		return SecureBootDeployed, nil
+	default:
+		return SecureBootUnknown, nil
+	}
 }
 
 func (e *Efivarfs) GetKEK() (*signature.SignatureDatabase, error) {

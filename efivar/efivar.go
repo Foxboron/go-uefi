@@ -31,6 +31,18 @@ var (
 		attributes.EFI_VARIABLE_BOOTSERVICE_ACCESS |
 			attributes.EFI_VARIABLE_RUNTIME_ACCESS}
 
+	// Whether the system is running in audit mode. Should be treated as read-only.
+	// The system is in "Audit Mode" when SetupMode==1,
+	// AuditMode==1, and DeployedMode==0.
+	AuditMode = Efivar{"AuditMode", util.StringToGUID("8be4df61-93ca-11d2-aa0d-00e098032b8c"),
+		attributes.EFI_VARIABLE_BOOTSERVICE_ACCESS | attributes.EFI_VARIABLE_RUNTIME_ACCESS}
+
+	// Whether the system is running in deployed mode. Should be treated as read-only.
+	// The system is in "Deployed Mode" when SetupMode==0,
+	// AuditMode==0, and DeployedMode==1.
+	DeployedMode = Efivar{"DeployedMode", util.StringToGUID("8be4df61-93ca-11d2-aa0d-00e098032b8c"),
+		attributes.EFI_VARIABLE_BOOTSERVICE_ACCESS | attributes.EFI_VARIABLE_RUNTIME_ACCESS}
+
 	// The public Platform Key.
 	PK = Efivar{"PK", util.StringToGUID("8be4df61-93ca-11d2-aa0d-00e098032b8c"),
 		attributes.EFI_VARIABLE_NON_VOLATILE |
