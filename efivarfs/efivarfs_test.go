@@ -1,6 +1,8 @@
 package efivarfs_test
 
 import (
+	"errors"
+	"os"
 	"reflect"
 	"testing"
 	"testing/fstest"
@@ -9,6 +11,7 @@ import (
 	"github.com/foxboron/go-uefi/efi/signature"
 	"github.com/foxboron/go-uefi/efi/util"
 	"github.com/foxboron/go-uefi/efivar"
+	"github.com/foxboron/go-uefi/efivarfs"
 	"github.com/foxboron/go-uefi/internal/certtest"
 
 	. "github.com/foxboron/go-uefi/efivarfs/testfs"
@@ -32,6 +35,129 @@ func TestGetSecureBootEfivar(t *testing.T) {
 	}
 	if ok != false {
 		t.Fatalf("wrong")
+	}
+}
+
+func TestGetSecureBootMode(t *testing.T) {
+	tests := []struct {
+		name     string
+		fixtures []fstest.MapFS
+		want     efivarfs.SecureBootMode
+	}{
+		// Valid combinations.
+		{
+			name:     "setup",
+			fixtures: []fstest.MapFS{efitest.SetUpModeOn(), efitest.AuditModeOff(), efitest.DeployedModeOff()},
+			want:     efivarfs.SecureBootSetup,
+		},
+		{
+			name:     "audit",
+			fixtures: []fstest.MapFS{efitest.SetUpModeOn(), efitest.AuditModeOn(), efitest.DeployedModeOff()},
+			want:     efivarfs.SecureBootAudit,
+		},
+		{
+			name:     "user",
+			fixtures: []fstest.MapFS{efitest.SetUpModeOff(), efitest.AuditModeOff(), efitest.DeployedModeOff()},
+			want:     efivarfs.SecureBootUser,
+		},
+		{
+			name:     "deployed",
+			fixtures: []fstest.MapFS{efitest.SetUpModeOff(), efitest.AuditModeOff(), efitest.DeployedModeOn()},
+			want:     efivarfs.SecureBootDeployed,
+		},
+
+		// Combinations the UEFI specification doesn't define.
+		{
+			name:     "audit without setup",
+			fixtures: []fstest.MapFS{efitest.SetUpModeOff(), efitest.AuditModeOn(), efitest.DeployedModeOff()},
+			want:     efivarfs.SecureBootUnknown,
+		},
+		{
+			name:     "setup and deployed",
+			fixtures: []fstest.MapFS{efitest.SetUpModeOn(), efitest.AuditModeOff(), efitest.DeployedModeOn()},
+			want:     efivarfs.SecureBootUnknown,
+		},
+		{
+			name:     "audit and deployed",
+			fixtures: []fstest.MapFS{efitest.SetUpModeOff(), efitest.AuditModeOn(), efitest.DeployedModeOn()},
+			want:     efivarfs.SecureBootUnknown,
+		},
+		{
+			name:     "setup, audit and deployed",
+			fixtures: []fstest.MapFS{efitest.SetUpModeOn(), efitest.AuditModeOn(), efitest.DeployedModeOn()},
+			want:     efivarfs.SecureBootUnknown,
+		},
+
+		// Firmware from before UEFI 2.5 has no AuditMode or DeployedMode.
+		{
+			name:     "setup before UEFI 2.5",
+			fixtures: []fstest.MapFS{efitest.SetUpModeOn()},
+			want:     efivarfs.SecureBootSetup,
+		},
+		{
+			name:     "user before UEFI 2.5",
+			fixtures: []fstest.MapFS{efitest.SetUpModeOff()},
+			want:     efivarfs.SecureBootUser,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := NewTestFS().With(tt.fixtures...).Open().GetSecureBootMode()
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tt.want {
+				t.Errorf("got mode %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestGetSecureBootModeErrors(t *testing.T) {
+	// These variables exist but don't have the required attributes, so reading
+	// them fails with an error other than os.ErrNotExist.
+	auditModeInvalid := fstest.MapFS{
+		"/sys/firmware/efi/efivars/AuditMode-8be4df61-93ca-11d2-aa0d-00e098032b8c": {
+			Data: []byte{0x0, 0x0, 0x0, 0x0, 0x0}},
+	}
+	deployedModeInvalid := fstest.MapFS{
+		"/sys/firmware/efi/efivars/DeployedMode-8be4df61-93ca-11d2-aa0d-00e098032b8c": {
+			Data: []byte{0x0, 0x0, 0x0, 0x0, 0x0}},
+	}
+
+	tests := []struct {
+		name     string
+		fixtures []fstest.MapFS
+		wantErr  error
+	}{
+		{
+			name:     "missing SetupMode",
+			fixtures: []fstest.MapFS{efitest.AuditModeOff(), efitest.DeployedModeOff()},
+			wantErr:  os.ErrNotExist,
+		},
+		{
+			name:     "invalid AuditMode",
+			fixtures: []fstest.MapFS{efitest.SetUpModeOff(), auditModeInvalid, efitest.DeployedModeOff()},
+			wantErr:  efivarfs.ErrIncorrectAttributes,
+		},
+		{
+			name:     "invalid DeployedMode",
+			fixtures: []fstest.MapFS{efitest.SetUpModeOff(), efitest.AuditModeOff(), deployedModeInvalid},
+			wantErr:  efivarfs.ErrIncorrectAttributes,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := NewTestFS().With(tt.fixtures...).Open().GetSecureBootMode()
+			if !errors.Is(err, tt.wantErr) {
+				t.Errorf("got error %v, want %v", err, tt.wantErr)
+			}
+			if got != efivarfs.SecureBootUnknown {
+				t.Errorf("got mode %v, want %v", got, efivarfs.SecureBootUnknown)
+			}
+		})
 	}
 }
 
